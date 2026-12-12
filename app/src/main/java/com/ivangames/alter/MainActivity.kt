@@ -133,7 +133,7 @@ class MainActivity : AppCompatActivity() {
             setHintTextColor(muted)
             setTextColor(white)
             textSize = 14f
-            singleLine = true
+            isSingleLine = true
             setPadding(dp(12), 0, dp(12), 0)
             setBackgroundColor(card)
         }
