@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
@@ -41,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pageHost: LinearLayout
     private lateinit var statusLine: TextView
     private val workspace by lazy { File(filesDir, "workspace").apply { mkdirs() } }
+    private val appPrefs by lazy { getSharedPreferences("alter_app_state", MODE_PRIVATE) }
     private var currentFile = "hello.txt"
     private var editorContent = ""
     private var selectedRepo: JSONObject? = null
@@ -51,9 +53,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!File(workspace, currentFile).exists()) File(workspace, currentFile).writeText("Welcome to ALTER CORE v1.1\n")
+        currentFile = appPrefs.getString("current_file", "hello.txt") ?: "hello.txt"
+        if (!File(workspace, currentFile).exists()) File(workspace, currentFile).writeText("Welcome to ALTER CORE v1.2\\n")
         buildShell()
         showPage("Dashboard")
+        startAlterBackgroundService()
+        requestNotificationPermission()
         if (tokenStore.getToken().isNotBlank()) verifySavedToken()
     }
 
@@ -68,14 +73,14 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(label("ALTER", 27, purple, true), LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(label("CORE  •  v1.1", 12, muted, true))
+        header.addView(label("CORE  •  v1.2", 12, muted, true))
         root.addView(header)
         root.addView(label("YOUR ENVIRONMENT. YOUR RULES.", 12, muted, false).apply {
             setPadding(0, dp(2), 0, dp(12))
         })
         val navScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("Dashboard", "GitHub", "Terminal", "Editor", "Files", "Build", "Settings").forEach { name ->
+        listOf("Dashboard", "GitHub", "Terminal", "Editor", "Files", "Memory", "Build", "Settings").forEach { name ->
             val b = Button(this).apply {
                 text = name
                 isAllCaps = false
@@ -110,6 +115,7 @@ class MainActivity : AppCompatActivity() {
             "Terminal" -> terminalPage()
             "Editor" -> editorPage()
             "Files" -> filesPage()
+            "Memory" -> memoryPage()
             "Build" -> buildPage()
             "Settings" -> settingsPage()
         }
@@ -120,7 +126,7 @@ class MainActivity : AppCompatActivity() {
         card("SYSTEM STATUS", "ALTER CORE ONLINE", teal)
         card("WORKSPACE", "Local workspace is ready. Files are stored in the app's private storage.", white)
         card("GITHUB", if (githubUser.isBlank()) "Not connected. Open GitHub to connect your account." else "Connected as @$githubUser", purple)
-        card("TERMINAL", "Built-in safe command console is ready. Type help to see available commands.", teal)
+        card("BACKGROUND SESSION", "ALTER background service is active. Use the ongoing notification to manage the session and wake lock.", teal)
         card("NEXT STEP", "Connect GitHub, create a file in Editor, then send it to a repository.", white)
     }
 
@@ -352,6 +358,7 @@ class MainActivity : AppCompatActivity() {
                 f.parentFile?.mkdirs()
                 f.writeText(content.text.toString())
                 currentFile = fileName
+                appPrefs.edit().putString("current_file", currentFile).apply()
                 editorContent = content.text.toString()
                 status("Saved $fileName")
                 toast("File saved")
@@ -380,6 +387,45 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+
+    private fun memoryPage() {
+        pageHost.addView(title("Persistent Memory", "LOCAL NOTES • SAVED ON DEVICE"))
+        val note = EditText(this).apply {
+            setTextColor(white)
+            setHintTextColor(muted)
+            setHint("Write notes, project plans, TODOs or settings to remember…")
+            textSize = 14f
+            gravity = Gravity.TOP or Gravity.START
+            minLines = 10
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setBackgroundColor(panel)
+            setText(appPrefs.getString("memory_notes", "").orEmpty())
+        }
+        pageHost.addView(note, LinearLayout.LayoutParams(-1, dp(260)))
+        pageHost.addView(actionButton("Save memory") {
+            appPrefs.edit().putString("memory_notes", note.text.toString()).apply()
+            status("Memory saved on this device")
+            toast("Memory saved")
+        })
+        pageHost.addView(label("Notes are stored locally in ALTER app data. They remain after normal app restarts, but are removed if app data is cleared or the app is uninstalled.", 12, muted, false))
+    }
+
+    private fun startAlterBackgroundService() {
+        try {
+            val intent = Intent(this, AlterKeepAliveService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+        } catch (e: Exception) {
+            status("Background service could not start: ${e.message ?: "restricted"}")
+        }
+    }
+
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7401)
+        }
+    }
+
     private fun buildPage() {
         pageHost.addView(title("Build Center", "AUTOMATED ANDROID BUILDS"))
         card("GITHUB ACTIONS", "Your repository workflow builds the release APK when code is pushed to main.", teal)
@@ -394,6 +440,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun settingsPage() {
         pageHost.addView(title("Settings", "APP • SECURITY • CONNECTIONS"))
+        card("BACKGROUND SESSION", "A persistent notification is shown while the ALTER foreground service is running.", teal)
+        pageHost.addView(actionButton("Restart background service") { startAlterBackgroundService(); toast("Background service requested") })
+        pageHost.addView(actionButton("Open persistent memory") { showPage("Memory") })
         card("GITHUB SECURITY", if (tokenStore.getToken().isBlank()) "No GitHub token saved." else "A GitHub token is stored encrypted on this device.", teal)
         pageHost.addView(actionButton("Disconnect GitHub and erase saved token") {
             tokenStore.clear()
