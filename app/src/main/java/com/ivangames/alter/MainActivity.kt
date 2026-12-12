@@ -12,6 +12,13 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.content.Context
 import android.widget.*
+import android.text.Editable
+import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,13 +55,15 @@ class MainActivity : AppCompatActivity() {
     private var selectedRepo: JSONObject? = null
     private var repos = JSONArray()
     private var githubUser = ""
+    private var activeBranch = "main"
+    private var pendingBackupFile: File? = null
     private var terminalOutput = "ALTER Terminal ready.\nType help to see built-in commands.\n"
     private val tokenStore by lazy { SecureTokenStore(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         currentFile = appPrefs.getString("current_file", "hello.txt") ?: "hello.txt"
-        if (!File(workspace, currentFile).exists()) File(workspace, currentFile).writeText("Welcome to ALTER CORE v1.2\\n")
+        if (!File(workspace, currentFile).exists()) File(workspace, currentFile).apply { parentFile?.mkdirs(); writeText("Welcome to ALTER CORE v1.3\\n") }
         buildShell()
         showPage("Dashboard")
         startAlterBackgroundService()
@@ -73,14 +82,14 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(label("ALTER", 27, purple, true), LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(label("CORE  •  v1.2", 12, muted, true))
+        header.addView(label("CORE  •  v1.3", 12, muted, true))
         root.addView(header)
         root.addView(label("YOUR ENVIRONMENT. YOUR RULES.", 12, muted, false).apply {
             setPadding(0, dp(2), 0, dp(12))
         })
         val navScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("Dashboard", "GitHub", "Terminal", "Editor", "Files", "Memory", "Build", "Settings").forEach { name ->
+        listOf("Dashboard", "GitHub", "Projects", "Git", "Terminal", "Editor", "Files", "Memory", "Build", "Logs", "Backup", "Settings").forEach { name ->
             val b = Button(this).apply {
                 text = name
                 isAllCaps = false
@@ -112,6 +121,10 @@ class MainActivity : AppCompatActivity() {
         when (page) {
             "Dashboard" -> dashboard()
             "GitHub" -> githubPage()
+            "Projects" -> projectsPage()
+            "Git" -> gitPage()
+            "Logs" -> logsPage()
+            "Backup" -> backupPage()
             "Terminal" -> terminalPage()
             "Editor" -> editorPage()
             "Files" -> filesPage()
@@ -172,6 +185,7 @@ class MainActivity : AppCompatActivity() {
                 val privateText = if (repo.optBoolean("private")) "PRIVATE" else "PUBLIC"
                 pageHost.addView(actionButton("$full  •  $privateText") {
                     selectedRepo = repo
+                    activeBranch = appPrefs.getString("active_branch", repo.optString("default_branch", "main")) ?: repo.optString("default_branch", "main")
                     showRepoDetails(repo)
                 })
             }
@@ -221,7 +235,7 @@ class MainActivity : AppCompatActivity() {
         status("Loading commits…")
         executor.execute {
             try {
-                val arr = apiArray("/repos/$full/commits?per_page=10", token = token)
+                val arr = apiArray("/repos/$full/commits?sha=$activeBranch&per_page=10", token = token)
                 runOnUiThread {
                     pageHost.addView(label("RECENT COMMITS", 14, purple, true))
                     for (i in 0 until arr.length()) {
@@ -269,7 +283,7 @@ class MainActivity : AppCompatActivity() {
                         val body = JSONObject()
                             .put("message", message)
                             .put("content", Base64.encodeToString(content.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP))
-                            .put("branch", repo.optString("default_branch"))
+                            .put("branch", activeBranch.ifBlank { repo.optString("default_branch") })
                         if (existing.has("sha")) body.put("sha", existing.optString("sha"))
                         api("/repos/$full/contents/$path", "PUT", body, token)
                         runOnUiThread { status("Commit pushed successfully"); toast("File sent to GitHub") }
@@ -301,7 +315,21 @@ class MainActivity : AppCompatActivity() {
                 command.setText("")
             }
         })
-        pageHost.addView(label("Supported commands: help, pwd, ls, date, echo, cat, touch, mkdir, clear. This console does not execute arbitrary Android/Linux shell commands.", 12, muted, false))
+        pageHost.addView(label("Built-in commands: help, pwd, ls, date, echo, cat, touch, mkdir, clear.", 12, muted, false))
+        pageHost.addView(label("TERMUX BRIDGE", 14, purple, true))
+        val termuxCommand = edit("Termux command (review before running)")
+        pageHost.addView(termuxCommand)
+        pageHost.addView(actionButton("Send command to Termux") {
+            val cmd = termuxCommand.text.toString().trim()
+            if (cmd.isBlank()) { toast("Enter a command"); return@actionButton }
+            AlertDialog.Builder(this)
+                .setTitle("Run command in Termux?")
+                .setMessage("This sends the command to Termux with its home folder as the working directory. ALTER private files are not directly accessible to Termux. Review it carefully.\\n\\n$cmd")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Run in Termux") { _, _ -> runInTermux(cmd) }
+                .show()
+        })
+        pageHost.addView(label("Requires Termux installed and external-app command access enabled in Termux settings. Commands run in Termux home, not inside ALTER private workspace.", 11, muted, false))
     }
 
     private fun runBuiltInCommand(line: String): String {
@@ -333,23 +361,71 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) { "Error: ${e.message}" }
     }
 
+
+    private fun runInTermux(command: String) {
+        try {
+            val intent = Intent("com.termux.RUN_COMMAND").apply {
+                setClassName("com.termux", "com.termux.app.RunCommandService")
+                putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
+                putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", command))
+                putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
+                putExtra("com.termux.RUN_COMMAND_BACKGROUND", false)
+            }
+            startService(intent)
+            logEvent("Termux command dispatched (command text omitted)")
+            toast("Command sent to Termux")
+        } catch (e: Exception) {
+            toast("Termux bridge unavailable. Check Termux install and external-app permission.")
+            logEvent("Termux bridge dispatch failed")
+        }
+    }
+
     private fun editorPage() {
-        pageHost.addView(title("Code Editor", "CREATE • EDIT • SAVE"))
+        pageHost.addView(title("Code Editor", "MULTI-FILE • LINE NUMBERS • SYNTAX COLORS"))
         val name = edit("File name", false)
         name.setText(currentFile)
+        pageHost.addView(name)
+        val editorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(panel) }
+        val lineNumbers = TextView(this).apply {
+            text = "1"
+            setTextColor(muted)
+            textSize = 13f
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.TOP or Gravity.END
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+            setBackgroundColor(Color.rgb(26, 24, 34))
+        }
         val content = EditText(this).apply {
             setTextColor(white)
             setHintTextColor(muted)
-            setHint("Write code or text here…")
-            textSize = 14f
+            setHint("Write Kotlin, Java, XML, JSON, Markdown or text…")
+            textSize = 13f
+            typeface = android.graphics.Typeface.MONOSPACE
             gravity = Gravity.TOP or Gravity.START
-            minLines = 12
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            minLines = 14
+            setPadding(dp(10), dp(12), dp(10), dp(12))
             setBackgroundColor(panel)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setText(safeWorkspaceFile(currentFile)?.takeIf { it.exists() }?.readText().orEmpty())
         }
-        pageHost.addView(name)
-        pageHost.addView(content, LinearLayout.LayoutParams(-1, dp(300)))
+        editorRow.addView(lineNumbers, LinearLayout.LayoutParams(dp(42), dp(320)))
+        editorRow.addView(content, LinearLayout.LayoutParams(0, dp(320), 1f))
+        pageHost.addView(editorRow)
+        fun updateLines() {
+            val count = content.text.toString().count { it == '\n' } + 1
+            lineNumbers.text = (1..count).joinToString("\n")
+        }
+        content.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { updateLines() }
+            override fun afterTextChanged(editable: Editable?) {
+                editable ?: return
+                applySyntaxColors(editable)
+            }
+        })
+        updateLines()
         pageHost.addView(actionButton("Save file") {
             val fileName = name.text.toString().trim()
             val f = safeWorkspaceFile(fileName)
@@ -364,7 +440,55 @@ class MainActivity : AppCompatActivity() {
                 toast("File saved")
             } catch (e: Exception) { toast("Save failed: ${e.message}") }
         })
+        pageHost.addView(actionButton("Open project manager") { showPage("Projects") })
         pageHost.addView(actionButton("Open file manager") { showPage("Files") })
+    }
+
+    private fun applySyntaxColors(editable: Editable) {
+        try {
+            editable.getSpans(0, editable.length, ForegroundColorSpan::class.java).forEach {
+                editable.removeSpan(it)
+            }
+            val text = editable.toString()
+            val extension = currentFile.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val rules: List<Pair<Regex, Int>> = when (extension) {
+                "kt", "java", "js", "ts", "c", "cpp", "h" -> listOf(
+                    Regex("""//[^\n]*|/\*[\s\S]*?\*/""") to muted,
+                    Regex("""(["']).*?\1""") to teal,
+                    Regex("""\b(class|fun|val|var|if|else|when|for|while|return|public|private|static|void|new|import|package|const|let|function|try|catch)\b""") to purple,
+                    Regex("""\b(true|false|null|this|super)\b""") to Color.rgb(255, 190, 100),
+                    Regex("""\b[0-9]+\b""") to Color.rgb(120, 190, 255)
+                )
+                "xml", "html" -> listOf(
+                    Regex("""<!--[\s\S]*?-->""") to muted,
+                    Regex("""</?[A-Za-z0-9:_-]+""") to purple,
+                    Regex("""[A-Za-z_:][-A-Za-z0-9_:]*(?=\s*=)""") to teal,
+                    Regex("""(["']).*?\1""") to Color.rgb(255, 190, 100)
+                )
+                "json" -> listOf(
+                    Regex("""\"[^"]+\"(?=\s*:)""") to teal,
+                    Regex(""":\s*\"[^"]*\"""") to Color.rgb(255, 190, 100),
+                    Regex("""\b(true|false|null)\b""") to purple,
+                    Regex("""\b[0-9]+\b""") to Color.rgb(120, 190, 255)
+                )
+                "md" -> listOf(
+                    Regex("""^#{1,6}.*$""", RegexOption.MULTILINE) to purple,
+                    Regex("""\*\*[^*]+\*\*""") to teal,
+                    Regex("""`[^`]+`""") to Color.rgb(255, 190, 100)
+                )
+                else -> emptyList()
+            }
+            rules.forEach { (regex, color) ->
+                regex.findAll(text).forEach { match ->
+                    editable.setSpan(
+                        ForegroundColorSpan(color),
+                        match.range.first,
+                        match.range.last + 1,
+                        android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+        } catch (_: Exception) { }
     }
 
     private fun filesPage() {
@@ -426,16 +550,255 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+
+    private fun projectsPage() {
+        pageHost.addView(title("Project Manager", "CREATE • OPEN • ORGANIZE"))
+        val projectsDir = File(workspace, "projects").apply { mkdirs() }
+        val active = appPrefs.getString("active_project", "default") ?: "default"
+        card("ACTIVE PROJECT", active, teal)
+        pageHost.addView(actionButton("Create project") {
+            val input = edit("Project name")
+            AlertDialog.Builder(this).setTitle("New project").setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Create") { _, _ ->
+                    val name = input.text.toString().trim()
+                    if (!name.matches(Regex("[A-Za-z0-9._-]{1,40}"))) {
+                        toast("Use 1–40 letters, numbers, dot, dash or underscore")
+                    } else {
+                        val dir = File(projectsDir, name)
+                        if (!dir.exists()) {
+                            dir.mkdirs()
+                            File(dir, "README.md").writeText("# $name\\n\\nCreated with ALTER CORE v1.3.\\n")
+                        }
+                        appPrefs.edit().putString("active_project", name).apply()
+                        currentFile = "projects/$name/README.md"
+                        appPrefs.edit().putString("current_file", currentFile).apply()
+                        logEvent("Project created/opened: $name")
+                        showPage("Projects")
+                    }
+                }.show()
+        })
+        val dirs = projectsDir.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty()
+        if (dirs.isEmpty()) pageHost.addView(label("No projects yet. Create your first project.", 13, muted, false))
+        dirs.forEach { dir ->
+            val selected = dir.name == active
+            pageHost.addView(actionButton((if (selected) "● " else "○ ") + dir.name) {
+                appPrefs.edit().putString("active_project", dir.name).apply()
+                val readme = File(dir, "README.md")
+                if (readme.exists()) currentFile = "projects/${dir.name}/README.md"
+                appPrefs.edit().putString("current_file", currentFile).apply()
+                logEvent("Active project: ${dir.name}")
+                showPage("Projects")
+            })
+            pageHost.addView(label("${dir.walkTopDown().count { it.isFile }} files", 11, muted, false))
+        }
+        pageHost.addView(actionButton("Open active project files") { showPage("Files") })
+    }
+
+    private fun gitPage() {
+        pageHost.addView(title("Git Center", "BRANCHES • PULL • COMMIT • PUSH"))
+        val repo = selectedRepo
+        if (repo == null) {
+            card("NO REPOSITORY SELECTED", "Open GitHub Center and select a repository first.", muted)
+            pageHost.addView(actionButton("Open GitHub Center") { showPage("GitHub") })
+            return
+        }
+        val full = repo.optString("full_name")
+        pageHost.addView(label("REPOSITORY: $full", 14, teal, true))
+        pageHost.addView(label("ACTIVE BRANCH: $activeBranch", 12, purple, true))
+        pageHost.addView(actionButton("Load branches") { loadBranches(repo) })
+        pageHost.addView(actionButton("Pull remote file into editor") { pullRemoteFile(repo) })
+        pageHost.addView(actionButton("Commit & push current editor file") { pushEditorFile(repo) })
+        pageHost.addView(actionButton("View recent commits") { loadCommits(repo) })
+        pageHost.addView(label("BRANCHES", 13, purple, true))
+        val branches = appPrefs.getString("cached_branches", "").orEmpty()
+        if (branches.isNotBlank()) {
+            branches.split("\n").filter { it.isNotBlank() }.forEach { branch ->
+                pageHost.addView(actionButton((if (branch == activeBranch) "● " else "○ ") + branch) {
+                    activeBranch = branch
+                    appPrefs.edit().putString("active_branch", branch).apply()
+                    status("Branch selected: $branch")
+                    showPage("Git")
+                })
+            }
+        } else {
+            pageHost.addView(label("Load branches to choose a target branch.", 12, muted, false))
+        }
+        pageHost.addView(label("Git operations use the GitHub API. They update remote files and commits; they are not a local .git checkout.", 11, muted, false))
+    }
+
+    private fun loadBranches(repo: JSONObject) {
+        val token = tokenStore.getToken()
+        if (token.isBlank()) { toast("Connect GitHub first"); return }
+        val full = repo.optString("full_name")
+        status("Loading branches…")
+        executor.execute {
+            try {
+                val arr = apiArray("/repos/$full/branches?per_page=100", token)
+                val names = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }
+                runOnUiThread {
+                    appPrefs.edit().putString("cached_branches", names.joinToString("\n")).apply()
+                    if (names.contains(activeBranch).not()) activeBranch = repo.optString("default_branch", "main")
+                    status("Loaded ${names.size} branches")
+                    showPage("Git")
+                }
+            } catch (e: Exception) {
+                runOnUiThread { status("Branch loading failed"); toast(e.message ?: "GitHub API error") }
+            }
+        }
+    }
+
+    private fun pullRemoteFile(repo: JSONObject) {
+        val token = tokenStore.getToken()
+        if (token.isBlank()) { toast("Connect GitHub first"); return }
+        val pathInput = edit("Remote file path, e.g. README.md")
+        AlertDialog.Builder(this).setTitle("Pull remote file")
+            .setMessage("Download one file from $activeBranch into ALTER workspace.")
+            .setView(pathInput).setNegativeButton("Cancel", null)
+            .setPositiveButton("Pull") { _, _ ->
+                val path = pathInput.text.toString().trim()
+                if (!validRepoPath(path)) { toast("Enter a safe repository path"); return@setPositiveButton }
+                val full = repo.optString("full_name")
+                status("Pulling $path…")
+                executor.execute {
+                    try {
+                        val obj = api("/repos/$full/contents/$path?ref=$activeBranch", token = token)
+                        val encoded = obj.optString("content").replace("\n", "")
+                        val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                        val destination = safeWorkspaceFile(path)
+                            ?: throw Exception("Unsafe destination path")
+                        destination.parentFile?.mkdirs()
+                        destination.writeBytes(bytes)
+                        runOnUiThread {
+                            currentFile = path
+                            appPrefs.edit().putString("current_file", currentFile).apply()
+                            status("Pulled $path")
+                            toast("File downloaded into workspace")
+                            showPage("Editor")
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread { status("Pull failed"); toast(e.message ?: "GitHub API error") }
+                    }
+                }
+            }.show()
+    }
+
+    private fun logsPage() {
+        pageHost.addView(title("Event Logs", "LOCAL DIAGNOSTICS"))
+        val logFile = File(filesDir, "alter-events.log")
+        val content = TextView(this).apply {
+            setTextColor(teal)
+            textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setBackgroundColor(Color.rgb(8, 8, 12))
+            text = if (logFile.exists()) logFile.readText().takeLast(24000) else "No events logged yet."
+        }
+        pageHost.addView(content, LinearLayout.LayoutParams(-1, dp(360)))
+        pageHost.addView(actionButton("Refresh logs") { showPage("Logs") })
+        pageHost.addView(actionButton("Clear logs") {
+            logFile.writeText("")
+            status("Logs cleared")
+            showPage("Logs")
+        })
+        pageHost.addView(label("Logs are stored locally. GitHub tokens and file contents are not written to this log.", 11, muted, false))
+    }
+
+    private fun backupPage() {
+        pageHost.addView(title("Backup Center", "EXPORT YOUR ALTER WORKSPACE"))
+        card("LOCAL DATA", "Projects, source files and workspace content can be exported as a ZIP archive.", teal)
+        pageHost.addView(actionButton("Export workspace ZIP") {
+            try {
+                val temp = File(cacheDir, "ALTER-workspace-backup.zip")
+                ZipOutputStream(FileOutputStream(temp)).use { zip ->
+                    workspace.walkTopDown().filter { it.isFile }.forEach { file ->
+                        val relative = file.relativeTo(workspace).invariantSeparatorsPath
+                        zip.putNextEntry(ZipEntry("workspace/$relative"))
+                        file.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
+                    val prefsText = JSONObject()
+                        .put("current_file", currentFile)
+                        .put("active_project", appPrefs.getString("active_project", "default"))
+                        .put("memory_notes", appPrefs.getString("memory_notes", ""))
+                    zip.putNextEntry(ZipEntry("alter-settings.json"))
+                    zip.write(prefsText.toString(2).toByteArray(StandardCharsets.UTF_8))
+                    zip.closeEntry()
+                }
+                pendingBackupFile = temp
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_TITLE, "ALTER-workspace-backup.zip")
+                }
+                startActivityForResult(intent, REQUEST_EXPORT_BACKUP)
+            } catch (e: Exception) { toast("Backup failed: ${e.message}") }
+        })
+        pageHost.addView(label("The ZIP contains workspace files and local project preferences. GitHub credentials are deliberately excluded.", 12, muted, false))
+    }
+
+    @Deprecated("Use Activity Result APIs in a future version")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_EXPORT_BACKUP && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            val backup = pendingBackupFile ?: return
+            try {
+                contentResolver.openOutputStream(uri)?.use { out -> backup.inputStream().use { it.copyTo(out) } }
+                status("Workspace backup exported")
+                toast("Backup saved")
+            } catch (e: Exception) { toast("Could not save backup: ${e.message}") }
+        }
+    }
+
     private fun buildPage() {
-        pageHost.addView(title("Build Center", "AUTOMATED ANDROID BUILDS"))
-        card("GITHUB ACTIONS", "Your repository workflow builds the release APK when code is pushed to main.", teal)
+        pageHost.addView(title("Build Center", "GITHUB ACTIONS • RELEASE BUILDS"))
+        pageHost.addView(actionButton("Refresh workflow runs") { loadWorkflowRuns() })
         pageHost.addView(actionButton("Open ALTER GitHub Actions") {
             openUrl("https://github.com/Ivan73738182/Alter/actions")
         })
         pageHost.addView(actionButton("Open repository") {
             openUrl("https://github.com/Ivan73738182/Alter")
         })
-        pageHost.addView(label("After a successful run, open the workflow run and download the Alter-APK artifact.", 12, muted, false))
+        pageHost.addView(label("Recent workflow runs", 14, purple, true))
+        pageHost.addView(label("To read runs through the API, the token needs Actions: read permission. The GitHub website link works without that extra permission.", 11, muted, false))
+    }
+
+    private fun loadWorkflowRuns() {
+        val token = tokenStore.getToken()
+        val repo = selectedRepo
+        if (token.isBlank() || repo == null) {
+            toast("Connect GitHub and select a repository first")
+            return
+        }
+        val full = repo.optString("full_name")
+        status("Loading GitHub Actions…")
+        executor.execute {
+            try {
+                val result = api("/repos/$full/actions/runs?per_page=10", token = token)
+                val runs = result.optJSONArray("workflow_runs") ?: JSONArray()
+                runOnUiThread {
+                    pageHost.addView(label("LATEST RUNS", 14, teal, true))
+                    for (i in 0 until runs.length()) {
+                        val run = runs.optJSONObject(i) ?: continue
+                        val name = run.optString("name", "Workflow")
+                        val state = run.optString("status")
+                        val conclusion = run.optString("conclusion", "running")
+                        val branch = run.optString("head_branch")
+                        val titleText = "$name • $state / $conclusion"
+                        pageHost.addView(actionButton("$titleText  •  $branch") {
+                            openUrl(run.optString("html_url"))
+                        })
+                    }
+                    status("Loaded ${runs.length()} workflow runs")
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status("Actions API unavailable")
+                    toast("${e.message}. Check token Actions: read permission.")
+                }
+            }
+        }
     }
 
     private fun settingsPage() {
@@ -443,6 +806,9 @@ class MainActivity : AppCompatActivity() {
         card("BACKGROUND SESSION", "A persistent notification is shown while the ALTER foreground service is running.", teal)
         pageHost.addView(actionButton("Restart background service") { startAlterBackgroundService(); toast("Background service requested") })
         pageHost.addView(actionButton("Open persistent memory") { showPage("Memory") })
+        pageHost.addView(actionButton("Open project manager") { showPage("Projects") })
+        pageHost.addView(actionButton("Open event logs") { showPage("Logs") })
+        pageHost.addView(actionButton("Open backup center") { showPage("Backup") })
         card("GITHUB SECURITY", if (tokenStore.getToken().isBlank()) "No GitHub token saved." else "A GitHub token is stored encrypted on this device.", teal)
         pageHost.addView(actionButton("Disconnect GitHub and erase saved token") {
             tokenStore.clear()
@@ -575,13 +941,30 @@ class MainActivity : AppCompatActivity() {
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
     }
 
-    private fun status(message: String) { runOnUiThread { statusLine.text = "●  $message" } }
+    private fun logEvent(message: String) {
+        try {
+            val logFile = File(filesDir, "alter-events.log")
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+            logFile.appendText("[$stamp] $message\\n")
+            if (logFile.length() > 512 * 1024) {
+                val lines = logFile.readLines().takeLast(1500)
+                logFile.writeText(lines.joinToString("\\n", postfix = "\\n"))
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun status(message: String) {
+        logEvent(message)
+        runOnUiThread { statusLine.text = "●  $message" }
+    }
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
     private fun openUrl(url: String) {
         if (url.isBlank()) return
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { toast("Cannot open link") }
     }
+
+    companion object { private const val REQUEST_EXPORT_BACKUP = 9031 }
 
     override fun onDestroy() {
         executor.shutdown()
