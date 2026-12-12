@@ -1,7 +1,5 @@
 <resources>
-    <style name="Theme.Alter"
-        parent="Theme.MaterialComponents.DayNight.NoActionBar">
-
+    <style name="Theme.Alter" parent="Theme.MaterialComponents.DayNight.NoActionBar">
         <item name="colorPrimary">#9B70FF</item>
         <item name="colorPrimaryVariant">#7045D8</item>
         <item name="colorSecondary">#00E5B0</item>
