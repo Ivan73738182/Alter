@@ -1,66 +1,78 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/root"
+<ScrollView
+    xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="#0B0F0B">
-
-    <ScrollView
-        android:id="@+id/scroll"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:fillViewport="true">
-
-        <TextView
-            android:id="@+id/output"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:padding="10dp"
-            android:fontFamily="monospace"
-            android:textSize="13sp"
-            android:textColor="#00FF66"
-            android:breakStrategy="simple"
-            android:hyphenationFrequency="none"
-            android:includeFontPadding="false" />
-    </ScrollView>
+    android:background="#101014"
+    android:fillViewport="true">
 
     <LinearLayout
-        android:id="@+id/promptRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingLeft="10dp"
-        android:paddingRight="10dp"
-        android:paddingTop="6dp"
-        android:paddingBottom="8dp"
-        android:background="#0B0F0B">
+        android:orientation="vertical"
+        android:padding="20dp">
 
         <TextView
-            android:id="@+id/prompt"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:textSize="13sp"
-            android:textColor="#00FF66"
-            android:singleLine="true" />
+            android:text="ALTER"
+            android:textColor="#FFFFFF"
+            android:textSize="32sp"
+            android:textStyle="bold"/>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="YOUR ENVIRONMENT. YOUR RULES."
+            android:textColor="#9B70FF"
+            android:textSize="11sp"/>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="30dp"
+            android:text="● SYSTEM ONLINE"
+            android:textColor="#00E5B0"
+            android:textSize="14sp"/>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="30dp"
+            android:text="TERMINAL"
+            android:textColor="#FFFFFF"
+            android:textSize="20sp"
+            android:textStyle="bold"/>
+
+        <TextView
+            android:id="@+id/terminalOutput"
+            android:layout_width="match_parent"
+            android:layout_height="200dp"
+            android:layout_marginTop="12dp"
+            android:background="#191920"
+            android:padding="16dp"
+            android:text="ALTER TERMINAL v1.0&#10;Environment initialized.&#10;Ready for commands."
+            android:textColor="#00E5B0"
+            android:fontFamily="monospace"/>
 
         <EditText
-            android:id="@+id/input"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:background="@null"
-            android:fontFamily="monospace"
-            android:textSize="13sp"
-            android:textColor="#00FF66"
-            android:textCursorDrawable="@null"
-            android:cursorVisible="true"
-            android:inputType="textNoSuggestions"
-            android:maxLines="1"
-            android:singleLine="true"
-            android:imeOptions="actionSend" />
+            android:id="@+id/commandInput"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="12dp"
+            android:background="#252530"
+            android:hint="Enter command..."
+            android:padding="12dp"
+            android:textColor="#FFFFFF"
+            android:singleLine="true"/>
+
+        <Button
+            android:id="@+id/runButton"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="10dp"
+            android:text="EXECUTE"
+            android:backgroundTint="#7045D8"/>
+
     </LinearLayout>
-</LinearLayout>
+</ScrollView>
