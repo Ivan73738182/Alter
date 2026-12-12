@@ -63,7 +63,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         currentFile = appPrefs.getString("current_file", "hello.txt") ?: "hello.txt"
-        if (!File(workspace, currentFile).exists()) File(workspace, currentFile).apply { parentFile?.mkdirs(); writeText("Welcome to ALTER CORE v1.3\\n") }
+        if (!File(workspace, currentFile).exists()) File(workspace, currentFile).apply { parentFile?.mkdirs(); writeText("Welcome to ALTER CORE v1.4\n") }
         buildShell()
         showPage("Dashboard")
         startAlterBackgroundService()
@@ -82,7 +82,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(label("ALTER", 27, purple, true), LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(label("CORE  •  v1.3", 12, muted, true))
+        header.addView(label("CORE  •  v1.4", 12, muted, true))
         root.addView(header)
         root.addView(label("YOUR ENVIRONMENT. YOUR RULES.", 12, muted, false).apply {
             setPadding(0, dp(2), 0, dp(12))
@@ -324,7 +324,7 @@ class MainActivity : AppCompatActivity() {
             if (cmd.isBlank()) { toast("Enter a command"); return@actionButton }
             AlertDialog.Builder(this)
                 .setTitle("Run command in Termux?")
-                .setMessage("This sends the command to Termux with its home folder as the working directory. ALTER private files are not directly accessible to Termux. Review it carefully.\\n\\n$cmd")
+                .setMessage("This sends the command to Termux with its home folder as the working directory. ALTER private files are not directly accessible to Termux. Review it carefully.\n\n$cmd")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Run in Termux") { _, _ -> runInTermux(cmd) }
                 .show()
@@ -568,7 +568,7 @@ class MainActivity : AppCompatActivity() {
                         val dir = File(projectsDir, name)
                         if (!dir.exists()) {
                             dir.mkdirs()
-                            File(dir, "README.md").writeText("# $name\\n\\nCreated with ALTER CORE v1.3.\\n")
+                            File(dir, "README.md").writeText("# $name\n\nCreated with ALTER CORE v1.4.\n")
                         }
                         appPrefs.edit().putString("active_project", name).apply()
                         currentFile = "projects/$name/README.md"
@@ -945,10 +945,10 @@ class MainActivity : AppCompatActivity() {
         try {
             val logFile = File(filesDir, "alter-events.log")
             val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
-            logFile.appendText("[$stamp] $message\\n")
+            logFile.appendText("[$stamp] $message\n")
             if (logFile.length() > 512 * 1024) {
                 val lines = logFile.readLines().takeLast(1500)
-                logFile.writeText(lines.joinToString("\\n", postfix = "\\n"))
+                logFile.writeText(lines.joinToString("\n", postfix = "\n"))
             }
         } catch (_: Exception) { }
     }
