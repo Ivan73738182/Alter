@@ -63,7 +63,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         currentFile = appPrefs.getString("current_file", "hello.txt") ?: "hello.txt"
-        if (!File(workspace, currentFile).exists()) File(workspace, currentFile).apply { parentFile?.mkdirs(); writeText("Welcome to ALTER CORE v1.4\n") }
+        if (!File(workspace, currentFile).exists()) File(workspace, currentFile).apply { parentFile?.mkdirs(); writeText("Welcome to ALTER CORE v1.5\n") }
         buildShell()
         showPage("Dashboard")
         startAlterBackgroundService()
@@ -82,7 +82,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(label("ALTER", 27, purple, true), LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(label("CORE  •  v1.4", 12, muted, true))
+        header.addView(label("CORE  •  v1.5", 12, muted, true))
         root.addView(header)
         root.addView(label("YOUR ENVIRONMENT. YOUR RULES.", 12, muted, false).apply {
             setPadding(0, dp(2), 0, dp(12))
@@ -315,7 +315,7 @@ class MainActivity : AppCompatActivity() {
                 command.setText("")
             }
         })
-        pageHost.addView(label("Built-in commands: help, pwd, ls, date, echo, cat, touch, mkdir, clear.", 12, muted, false))
+        pageHost.addView(label("ALTER has a safe built-in command set operating only inside its private workspace. It does not execute arbitrary Linux shell commands.", 12, muted, false))
         pageHost.addView(label("TERMUX BRIDGE", 14, purple, true))
         val termuxCommand = edit("Termux command (review before running)")
         pageHost.addView(termuxCommand)
@@ -338,14 +338,28 @@ class MainActivity : AppCompatActivity() {
         val arg = if (parts.size > 1) parts[1] else ""
         return try {
             when (name) {
-                "help" -> "help  pwd  ls  date  echo TEXT  cat FILE  touch FILE  mkdir DIR  clear"
+                "help" -> "help | pwd | whoami | ls [DIR] | tree | date | echo TEXT | cat FILE | head FILE | touch FILE | mkdir DIR | write FILE TEXT | append FILE TEXT | find TEXT | stat FILE | clear"
                 "pwd" -> "/ALTER/workspace"
-                "ls" -> workspace.list()?.sorted()?.joinToString("\n").orEmpty().ifBlank { "(empty)" }
+                "whoami" -> "alter-user (private app workspace)"
+                "ls" -> {
+                    val dir = if (arg.isBlank()) workspace else safeWorkspaceFile(arg)
+                    if (dir == null || !dir.isDirectory) "Directory not found"
+                    else dir.listFiles()?.sortedBy { it.name }?.joinToString("\n") { if (it.isDirectory) "[DIR]  ${it.name}" else it.name }.orEmpty().ifBlank { "(empty)" }
+                }
+                "tree" -> {
+                    val rows = workspace.walkTopDown().filter { it != workspace }.take(100)
+                        .map { it.relativeTo(workspace).path + if (it.isDirectory) "/" else "" }.toList()
+                    rows.joinToString("\n").ifBlank { "(empty workspace)" }
+                }
                 "date" -> SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
                 "echo" -> line.removePrefix(parts[0]).trim()
                 "cat" -> {
                     val f = safeWorkspaceFile(arg)
-                    if (f != null && f.isFile) f.readText().take(4000) else "File not found"
+                    if (f != null && f.isFile) f.readText().take(12000) else "File not found"
+                }
+                "head" -> {
+                    val f = safeWorkspaceFile(arg)
+                    if (f != null && f.isFile) f.readLines().take(20).joinToString("\n") else "File not found"
                 }
                 "touch" -> {
                     val f = safeWorkspaceFile(arg)
@@ -354,6 +368,30 @@ class MainActivity : AppCompatActivity() {
                 "mkdir" -> {
                     val f = safeWorkspaceFile(arg)
                     if (f == null) "Invalid folder name" else { f.mkdirs(); "Directory ready: $arg" }
+                }
+                "write", "append" -> {
+                    val rest = line.substringAfter(parts[0], "").trimStart()
+                    val fileName = rest.substringBefore(" ")
+                    val value = rest.substringAfter(" ", "")
+                    val f = safeWorkspaceFile(fileName)
+                    if (f == null || fileName.isBlank()) "Usage: $name FILE TEXT"
+                    else {
+                        f.parentFile?.mkdirs()
+                        if (name == "append") f.appendText(value + "\n") else f.writeText(value + "\n")
+                        "Saved ${value.length} characters to $fileName"
+                    }
+                }
+                "find" -> {
+                    val needle = line.substringAfter(parts[0], "").trim()
+                    if (needle.isBlank()) "Usage: find TEXT"
+                    else workspace.walkTopDown().filter { it.isFile }.take(200)
+                        .filter { runCatching { it.readText().contains(needle, ignoreCase = true) }.getOrDefault(false) }
+                        .joinToString("\n") { it.relativeTo(workspace).path }.ifBlank { "No matches" }
+                }
+                "stat" -> {
+                    val f = safeWorkspaceFile(arg)
+                    if (f == null || !f.exists()) "File not found"
+                    else "Name: ${f.name}\nType: ${if (f.isDirectory) "directory" else "file"}\nSize: ${f.length()} bytes\nModified: ${Date(f.lastModified())}"
                 }
                 "clear" -> { terminalOutput = ""; "Terminal cleared" }
                 else -> "Unknown built-in command. Type help."
@@ -568,7 +606,7 @@ class MainActivity : AppCompatActivity() {
                         val dir = File(projectsDir, name)
                         if (!dir.exists()) {
                             dir.mkdirs()
-                            File(dir, "README.md").writeText("# $name\n\nCreated with ALTER CORE v1.4.\n")
+                            File(dir, "README.md").writeText("# $name\n\nCreated with ALTER CORE v1.5.\n")
                         }
                         appPrefs.edit().putString("active_project", name).apply()
                         currentFile = "projects/$name/README.md"
@@ -734,7 +772,14 @@ class MainActivity : AppCompatActivity() {
                 startActivityForResult(intent, REQUEST_EXPORT_BACKUP)
             } catch (e: Exception) { toast("Backup failed: ${e.message}") }
         })
-        pageHost.addView(label("The ZIP contains workspace files and local project preferences. GitHub credentials are deliberately excluded.", 12, muted, false))
+        pageHost.addView(actionButton("Import workspace backup ZIP") {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+            }
+            startActivityForResult(intent, REQUEST_IMPORT_BACKUP)
+        })
+        pageHost.addView(label("The ZIP contains workspace files and local project preferences. GitHub credentials are deliberately excluded. Import accepts only workspace/ files and blocks path traversal.", 12, muted, false))
     }
 
     @Deprecated("Use Activity Result APIs in a future version")
@@ -748,7 +793,49 @@ class MainActivity : AppCompatActivity() {
                 status("Workspace backup exported")
                 toast("Backup saved")
             } catch (e: Exception) { toast("Could not save backup: ${e.message}") }
+        } else if (requestCode == REQUEST_IMPORT_BACKUP && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                importWorkspaceBackup(uri)
+                status("Workspace backup imported")
+                toast("Workspace restored")
+                showPage("Files")
+            } catch (e: Exception) {
+                status("Backup import failed")
+                toast("Import failed: ${e.message}")
+            }
         }
+    }
+
+    private fun importWorkspaceBackup(uri: Uri) {
+        var entries = 0
+        var totalBytes = 0L
+        contentResolver.openInputStream(uri)?.use { input ->
+            java.util.zip.ZipInputStream(input).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    if (++entries > 1000) throw Exception("Too many archive entries")
+                    if (!entry.isDirectory && entry.name.startsWith("workspace/")) {
+                        val relative = entry.name.removePrefix("workspace/")
+                        val destination = safeWorkspaceFile(relative)
+                            ?: throw Exception("Unsafe path in archive")
+                        destination.parentFile?.mkdirs()
+                        FileOutputStream(destination).use { output ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val count = zip.read(buffer)
+                                if (count < 0) break
+                                totalBytes += count
+                                if (totalBytes > 30L * 1024L * 1024L) throw Exception("Backup exceeds 30 MB limit")
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                    }
+                    zip.closeEntry()
+                }
+            }
+        } ?: throw Exception("Cannot open selected archive")
+        logEvent("Workspace backup imported: $entries entries, $totalBytes bytes")
     }
 
     private fun buildPage() {
@@ -964,7 +1051,7 @@ class MainActivity : AppCompatActivity() {
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { toast("Cannot open link") }
     }
 
-    companion object { private const val REQUEST_EXPORT_BACKUP = 9031 }
+    companion object { private const val REQUEST_EXPORT_BACKUP = 9031; private const val REQUEST_IMPORT_BACKUP = 9032 }
 
     override fun onDestroy() {
         executor.shutdown()
