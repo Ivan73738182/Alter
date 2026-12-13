@@ -65,54 +65,45 @@ class MainActivity : AppCompatActivity() {
         currentFile = appPrefs.getString("current_file", "hello.txt") ?: "hello.txt"
         if (!File(workspace, currentFile).exists()) File(workspace, currentFile).apply { parentFile?.mkdirs(); writeText("Welcome to ALTER CORE v1.5\n") }
         buildShell()
-        showPage("Dashboard")
+        showPage("Terminal")
         startAlterBackgroundService()
         requestNotificationPermission()
         if (tokenStore.getToken().isNotBlank()) verifySavedToken()
     }
 
     private fun buildShell() {
+        window.statusBarColor = Color.BLACK
+        window.navigationBarColor = Color.BLACK
+        window.decorView.systemUiVisibility = 0
+
+        bg = Color.BLACK
+        panel = Color.BLACK
+        white = Color.rgb(75, 255, 125)
+        muted = Color.rgb(35, 155, 75)
+        teal = Color.rgb(75, 255, 125)
+        purple = Color.rgb(75, 255, 125)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setBackgroundColor(Color.BLACK)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
         }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+
+        statusLine = TextView(this).apply {
+            text = "ALTER CORE ONLINE"
+            setTextColor(Color.BLACK)
         }
-        header.addView(label("ALTER", 27, purple, true), LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(label("CORE  •  v1.5", 12, muted, true))
-        root.addView(header)
-        root.addView(label("YOUR ENVIRONMENT. YOUR RULES.", 12, muted, false).apply {
-            setPadding(0, dp(2), 0, dp(12))
-        })
-        val navScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("Dashboard", "GitHub", "Projects", "Git", "Terminal", "Editor", "Files", "Memory", "Build", "Logs", "Backup", "Settings").forEach { name ->
-            val b = Button(this).apply {
-                text = name
-                isAllCaps = false
-                textSize = 12f
-                setTextColor(white)
-                backgroundTintList = android.content.res.ColorStateList.valueOf(panel)
-                setOnClickListener { showPage(name) }
-            }
-            nav.addView(b, LinearLayout.LayoutParams(-2, dp(44)).apply { rightMargin = dp(6) })
-        }
-        navScroll.addView(nav)
-        root.addView(navScroll)
-        statusLine = label("●  ALTER CORE ONLINE", 12, teal, true).apply {
-            setPadding(0, dp(8), 0, dp(8))
-        }
-        root.addView(statusLine)
-        val scroll = ScrollView(this)
+
         pageHost = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(4), 0, dp(20))
+            setBackgroundColor(Color.BLACK)
         }
-        scroll.addView(pageHost)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        root.addView(
+            pageHost,
+            LinearLayout.LayoutParams(-1, -1)
+        )
+
         setContentView(root)
     }
 
@@ -295,41 +286,143 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun terminalPage() {
-        pageHost.addView(title("Terminal", "ALTER BUILT-IN COMMAND CONSOLE"))
+        pageHost.removeAllViews()
+        pageHost.setBackgroundColor(Color.BLACK)
+
+        val history = mutableListOf<String>()
+        var historyIndex = 0
+
         val output = TextView(this).apply {
-            text = terminalOutput
-            textSize = 13f
-            typeface = android.graphics.Typeface.MONOSPACE
-            setTextColor(teal)
-            setBackgroundColor(Color.rgb(8, 8, 12))
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-        }
-        pageHost.addView(output, LinearLayout.LayoutParams(-1, dp(260)))
-        val command = edit("Enter command (help)")
-        pageHost.addView(command)
-        pageHost.addView(actionButton("Run command") {
-            val line = command.text.toString().trim()
-            if (line.isNotBlank()) {
-                terminalOutput += "\n$ $line\n${runBuiltInCommand(line)}\n"
-                output.text = terminalOutput
-                command.setText("")
+            text = terminalOutput.ifBlank {
+                "ALTER TERMINAL v2.0\nGREEN TERMINAL\nType 'help' to begin.\n\n"
             }
-        })
-        pageHost.addView(label("ALTER has a safe built-in command set operating only inside its private workspace. It does not execute arbitrary Linux shell commands.", 12, muted, false))
-        pageHost.addView(label("TERMUX BRIDGE", 14, purple, true))
-        val termuxCommand = edit("Termux command (review before running)")
-        pageHost.addView(termuxCommand)
-        pageHost.addView(actionButton("Send command to Termux") {
-            val cmd = termuxCommand.text.toString().trim()
-            if (cmd.isBlank()) { toast("Enter a command"); return@actionButton }
-            AlertDialog.Builder(this)
-                .setTitle("Run command in Termux?")
-                .setMessage("This sends the command to Termux with its home folder as the working directory. ALTER private files are not directly accessible to Termux. Review it carefully.\n\n$cmd")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Run in Termux") { _, _ -> runInTermux(cmd) }
-                .show()
-        })
-        pageHost.addView(label("Requires Termux installed and external-app command access enabled in Termux settings. Commands run in Termux home, not inside ALTER private workspace.", 11, muted, false))
+            textSize = 14f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(Color.rgb(75, 255, 125))
+            setBackgroundColor(Color.BLACK)
+            setPadding(dp(4), dp(8), dp(4), dp(12))
+            setTextIsSelectable(true)
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.BLACK)
+            addView(output)
+        }
+
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.BLACK)
+        }
+
+        val prompt = TextView(this).apply {
+            text = "ALTER >"
+            textSize = 14f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(Color.rgb(75, 255, 125))
+            setPadding(0, 0, dp(8), 0)
+        }
+
+        val command = EditText(this).apply {
+            hint = "Enter command..."
+            textSize = 14f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(Color.rgb(75, 255, 125))
+            setHintTextColor(Color.rgb(35, 110, 55))
+            setBackgroundColor(Color.BLACK)
+            setSingleLine(true)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+        }
+
+        fun executeCommand() {
+            val line = command.text.toString().trim()
+            if (line.isBlank()) return
+
+            history.add(line)
+            historyIndex = history.size
+
+            val result = runBuiltInCommand(line)
+
+            if (line == "clear") {
+                terminalOutput = ""
+                output.text = ""
+            } else {
+                terminalOutput += "\nALTER > $line\n$result\n"
+                output.text = terminalOutput
+            }
+
+            command.setText("")
+            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        }
+
+        command.setOnEditorActionListener { _, actionId, event ->
+            val enter = event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE || enter) {
+                executeCommand()
+                true
+            } else {
+                false
+            }
+        }
+
+        command.setOnKeyListener { _, keyCode, event ->
+            if (event.action != android.view.KeyEvent.ACTION_DOWN) {
+                return@setOnKeyListener false
+            }
+
+            when (keyCode) {
+                android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (history.isNotEmpty()) {
+                        historyIndex = (historyIndex - 1).coerceAtLeast(0)
+                        command.setText(history[historyIndex])
+                        command.setSelection(command.text.length)
+                    }
+                    true
+                }
+
+                android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (history.isNotEmpty()) {
+                        historyIndex = (historyIndex + 1).coerceAtMost(history.size)
+                        command.setText(
+                            if (historyIndex == history.size) "" else history[historyIndex]
+                        )
+                        command.setSelection(command.text.length)
+                    }
+                    true
+                }
+
+                else -> false
+            }
+        }
+
+        inputRow.addView(prompt)
+
+        inputRow.addView(
+            command,
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+
+        pageHost.addView(
+            scroll,
+            LinearLayout.LayoutParams(-1, 0, 1f)
+        )
+
+        pageHost.addView(
+            View(this).apply {
+                setBackgroundColor(Color.rgb(35, 110, 55))
+            },
+            LinearLayout.LayoutParams(-1, dp(1))
+        )
+
+        pageHost.addView(
+            inputRow,
+            LinearLayout.LayoutParams(-1, -2)
+        )
+
+        command.requestFocus()
     }
 
     private fun runBuiltInCommand(line: String): String {
